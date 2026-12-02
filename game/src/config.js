@@ -1,0 +1,87 @@
+// Chainfall tuning: every number and colour in one place. The playfield is a fixed
+// 1280x800 logical area; the renderer scales it to the window, so no rule below
+// depends on the screen size.
+
+export const FIELD = { width: 1280, height: 800, trayY: 616 };
+
+/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
+export const STEP = 1 / 60;
+
+/** A round lasts this long; when the clock hits zero the game is over. */
+export const ROUND_SECONDS = 90;
+
+/** The tray that catches falling letters. */
+export const TRAY = { width: 168, height: 26, speed: 720 };
+
+/** Falling letters: size, speeds, spawn pacing per level. */
+export const LETTER = {
+  size: 46,
+  speed: 150,
+  speedPerLevel: 34,
+  speedJitter: 70,
+  interval: 0.72,
+  intervalScale: 0.86,
+  minInterval: 0.30,
+};
+
+/** Seconds of play per level; speeds and spawn rates stop growing at the last level. */
+export const LEVEL = { seconds: 25, max: 4 };
+
+/** How many letters a rack holds, and the shortest word that can be forged. */
+export const RACK_SIZE = 7;
+export const MIN_WORD = 3;
+
+/** Chance a spawn is the chain letter (gold); the rest follow letter frequency. */
+export const CHAIN_LETTER_CHANCE = 0.28;
+
+/** Points per letter, by rarity (Scrabble-like values). */
+export const LETTER_POINTS = {
+  A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1, J: 8, K: 5, L: 1,
+  M: 3, N: 1, O: 1, P: 3, Q: 10, R: 1, S: 1, T: 1, U: 1, V: 4, W: 4, X: 8,
+  Y: 4, Z: 10,
+};
+
+/** How often each letter rains down, in relative weights (ETAOIN-style frequency). */
+export const LETTER_WEIGHTS = {
+  A: 9, B: 2, C: 2, D: 4, E: 12, F: 2, G: 3, H: 2, I: 9, J: 1, K: 1, L: 4,
+  M: 2, N: 6, O: 8, P: 2, Q: 1, R: 6, S: 4, T: 6, U: 4, V: 2, W: 2, X: 1,
+  Y: 2, Z: 1,
+};
+
+/** Bonus points per letter past the third in a forged word, and per link in the chain. */
+export const LENGTH_BONUS = 6;
+export const CHAIN_BONUS = 5;
+
+/** How many falling letters can exist at once; the pool is allocated once, at boot. */
+export const POOL_SIZE = 40;
+
+/** The rack strip at the bottom of the field, in field coordinates. */
+export const RACK = { x: 90, y: 668, slot: 62, gap: 10 };
+
+export const PALETTE = {
+  backdrop: '#101623',
+  sky: '#182233',
+  skyline: '#1e2a3f',
+  ground: '#232f45',
+  tray: '#f2c94c',
+  trayEdge: '#c9a227',
+  tile: '#f4efe4',
+  tileEdge: '#c9bfa5',
+  tileText: '#232a38',
+  goldTile: '#f2c94c',
+  goldEdge: '#c9a227',
+  goldText: '#4a3400',
+  chain: '#f2c94c',
+  panel: '#1d2637',
+  panelEdge: '#33415c',
+  text: '#eef1f5',
+  muted: '#93a0b5',
+  good: '#7ddc8a',
+  bad: '#ff7a6e',
+  accent: '#6ec6ff',
+};
+
+export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/** Where the best score is kept between visits (this browser only). */
+export const BEST_KEY = 'chainfall.best';

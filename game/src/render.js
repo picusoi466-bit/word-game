@@ -1,0 +1,246 @@
+// Drawing only: the world's state and the current screen in, pixels out. The 1280x800
+// playfield is scaled to fit the window and centred, the margin filled with the
+// backdrop colour. Flat colours and rounded tiles, canvas text for the HUD, the rack
+// and the panels. Text that holds a number is rebuilt only when the number changes,
+// so a frame allocates nothing.
+
+import { FIELD, FONT, LETTER, PALETTE, RACK, RACK_SIZE, TRAY } from './config.js';
+
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_PAUSED = 'paused';
+export const SCREEN_OVER = 'over';
+
+const PANEL = { width: 780, top: 128, line: 34, bottom: 64 };
+
+function cachedLabel(prefix) {
+  let value = -1;
+  let text = '';
+  return function label(next) {
+    if (next !== value) {
+      value = next;
+      text = prefix + next;
+    }
+    return text;
+  };
+}
+
+export function createRenderer(canvas) {
+  const context = canvas.getContext('2d');
+  const view = { scale: 1, x: 0, y: 0 };
+  const scoreLabel = cachedLabel('Score ');
+  const levelLabel = cachedLabel('Level ');
+  const wordsLabel = cachedLabel('Words ');
+  const chainLabel = cachedLabel('Chain x');
+  const finalLabel = cachedLabel('Score ');
+  const bestLabel = cachedLabel('Best ');
+
+  function resize() {
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.round(window.innerWidth * ratio);
+    const height = Math.round(window.innerHeight * ratio);
+    canvas.width = width;
+    canvas.height = height;
+    view.scale = Math.min(width / FIELD.width, height / FIELD.height);
+    view.x = (width - FIELD.width * view.scale) / 2;
+    view.y = (height - FIELD.height * view.scale) / 2;
+  }
+
+  const fonts = new Map();
+  function text(value, x, y, size, color, align, weight, baseline) {
+    const key = `${weight ?? ''}${size}`;
+    if (!fonts.has(key)) fonts.set(key, `${weight ?? ''}${size}px ${FONT}`);
+    context.font = fonts.get(key);
+    context.fillStyle = color;
+    context.textAlign = align;
+    context.textBaseline = baseline ?? 'alphabetic';
+    context.fillText(value, x, y);
+  }
+
+  /** A rounded rectangle path, for tiles, the tray and panels. */
+  function rr(x, y, width, height, radius) {
+    const r = Math.min(radius, width / 2, height / 2);
+    context.beginPath();
+    context.moveTo(x + r, y);
+    context.arcTo(x + width, y, x + width, y + height, r);
+    context.arcTo(x + width, y + height, x, y + height, r);
+    context.arcTo(x, y + height, x, y, r);
+    context.arcTo(x, y, x + width, y, r);
+    context.closePath();
+  }
+
+  function drawField(state) {
+    context.fillStyle = PALETTE.sky;
+    context.fillRect(0, 0, FIELD.width, FIELD.height);
+    // A quiet skyline of blocks along the top, so the falling letters read against depth.
+    context.fillStyle = PALETTE.skyline;
+    for (let index = 0; index < 9; index += 1) {
+      const w = 90 + ((index * 53) % 70);
+      context.fillRect(index * 150 + 20, 0, w, 44 + ((index * 29) % 40));
+    }
+    // The rack's panel and the ground the tray sits on.
+    context.fillStyle = PALETTE.ground;
+    context.fillRect(0, FIELD.trayY + TRAY.height + 8, FIELD.width, FIELD.height - FIELD.trayY - TRAY.height - 8);
+
+    for (let index = 0; index < state.letters.length; index += 1) {
+      const letter = state.letters[index];
+      if (!letter.active) continue;
+      context.fillStyle = 'rgba(0,0,0,0.35)';
+      rr(letter.x + 3, letter.y + 4, letter.width, letter.height, 10);
+      context.fill();
+      context.fillStyle = letter.gold ? PALETTE.goldTile : PALETTE.tile;
+      rr(letter.x, letter.y, letter.width, letter.height, 10);
+      context.fill();
+      context.strokeStyle = letter.gold ? PALETTE.goldEdge : PALETTE.tileEdge;
+      context.lineWidth = 2;
+      context.stroke();
+      text(letter.ch, letter.x + letter.width / 2, letter.y + letter.height / 2, 30, letter.gold ? PALETTE.goldText : PALETTE.tileText, 'center', '700 ', 'middle');
+    }
+
+    const tray = state.tray;
+    context.fillStyle = 'rgba(0,0,0,0.35)';
+    rr(tray.x + 3, tray.y + 4, tray.width, tray.height, 9);
+    context.fill();
+    context.fillStyle = PALETTE.tray;
+    rr(tray.x, tray.y, tray.width, tray.height, 9);
+    context.fill();
+    context.fillStyle = PALETTE.trayEdge;
+    context.fillRect(tray.x + 14, tray.y + 8, tray.width - 28, 4);
+  }
+
+  function formatTime(seconds) {
+    const total = Math.max(0, Math.ceil(seconds));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function drawHud(state) {
+    context.textBaseline = 'top';
+    text(scoreLabel(state.score), 24, 16, 28, PALETTE.text, 'left', '700 ', 'top');
+    text(formatTime(state.timeLeft), FIELD.width / 2, 12, 34, state.timeLeft <= 10 ? PALETTE.bad : PALETTE.text, 'center', '700 ', 'top');
+    text(levelLabel(state.level), FIELD.width - 24, 16, 24, PALETTE.muted, 'right', undefined, 'top');
+    text(wordsLabel(state.words), FIELD.width - 24, 48, 24, PALETTE.muted, 'right', undefined, 'top');
+    text(chainLabel(state.chain), FIELD.width - 24, 80, 24, state.chain > 0 ? PALETTE.chain : PALETTE.muted, 'right', undefined, 'top');
+  }
+
+  function drawRack(state, built) {
+    const builtSet = new Set(built);
+    for (let slot = 0; slot < RACK_SIZE; slot += 1) {
+      const x = RACK.x + slot * (RACK.slot + RACK.gap);
+      const y = RACK.y;
+      const tile = state.rack[slot];
+      context.fillStyle = 'rgba(255,255,255,0.06)';
+      rr(x, y, RACK.slot, RACK.slot, 10);
+      context.fill();
+      if (!tile) continue;
+      const lifted = builtSet.has(slot);
+      const ty = lifted ? y - 10 : y;
+      context.fillStyle = 'rgba(0,0,0,0.35)';
+      rr(x + 2, ty + 3, RACK.slot, RACK.slot, 10);
+      context.fill();
+      context.fillStyle = tile.gold ? PALETTE.goldTile : PALETTE.tile;
+      rr(x, ty, RACK.slot, RACK.slot, 10);
+      context.fill();
+      context.strokeStyle = lifted ? PALETTE.chain : tile.gold ? PALETTE.goldEdge : PALETTE.tileEdge;
+      context.lineWidth = lifted ? 4 : 2;
+      context.stroke();
+      text(tile.ch, x + RACK.slot / 2, ty + RACK.slot / 2, 32, tile.gold ? PALETTE.goldText : PALETTE.tileText, 'center', '700 ', 'middle');
+    }
+
+    // The word being built, large, above the rack.
+    const builtWord = state.built.map((index) => state.rack[index].ch).join('');
+    if (builtWord) {
+      text(builtWord, FIELD.width / 2, RACK.y - 52, 40, PALETTE.text, 'center', '700 ');
+      text('Enter to forge', FIELD.width / 2, RACK.y - 14, 18, PALETTE.muted, 'center');
+    }
+
+    // The chain badge: what the next word must start with.
+    const badgeX = RACK.x + RACK_SIZE * (RACK.slot + RACK.gap) + 40;
+    const badgeY = RACK.y + 6;
+    text('NEXT WORD', badgeX, badgeY, 18, PALETTE.muted, 'left', '700 ');
+    text('STARTS WITH', badgeX, badgeY + 24, 18, PALETTE.muted, 'left', '700 ');
+    if (state.chainLetter) {
+      context.fillStyle = PALETTE.goldTile;
+      rr(badgeX, badgeY + 52, 56, 56, 10);
+      context.fill();
+      text(state.chainLetter, badgeX + 28, badgeY + 52 + 28, 34, PALETTE.goldText, 'center', '700 ', 'middle');
+      text(`chain x${state.chain}`, badgeX + 70, badgeY + 72, 20, PALETTE.chain, 'left', '700 ');
+    } else {
+      text('ANY LETTER', badgeX, badgeY + 56, 26, PALETTE.good, 'left', '700 ');
+      text('first word is free', badgeX, badgeY + 88, 18, PALETTE.muted, 'left');
+    }
+
+    // The latest news from the game: a forged word, or why one was refused.
+    if (state.message) {
+      text(state.message, FIELD.width / 2, FIELD.trayY - 52, 28, state.messageKind === 'good' ? PALETTE.good : state.messageKind === 'bad' ? PALETTE.bad : PALETTE.text, 'center', '700 ');
+    }
+  }
+
+  function drawPanel(title, lines, prompt) {
+    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
+    const x = (FIELD.width - PANEL.width) / 2;
+    const y = (FIELD.height - height) / 2;
+    context.fillStyle = 'rgba(0,0,0,0.45)';
+    rr(x + 6, y + 8, PANEL.width, height, 18);
+    context.fill();
+    context.fillStyle = PALETTE.panel;
+    rr(x, y, PANEL.width, height, 18);
+    context.fill();
+    context.strokeStyle = PALETTE.panelEdge;
+    context.lineWidth = 2;
+    context.stroke();
+    context.textBaseline = 'alphabetic';
+    text(title, FIELD.width / 2, y + 78, 52, PALETTE.text, 'center', '700 ');
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const isTwist = line.startsWith('THE TWIST') || line.startsWith('letter of the word') || line.startsWith('the letter you need');
+      text(line, FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, isTwist ? PALETTE.chain : PALETTE.muted, 'center');
+    }
+    text(prompt, FIELD.width / 2, y + height - 38, 24, PALETTE.chain, 'center');
+  }
+
+  const TITLE_LINES = [
+    'Catch falling letters with your tray.',
+    'Type letters from your rack — Enter forges the word.',
+    '',
+    'THE TWIST: every word must start with the last',
+    'letter of the word before it. Gold tiles are',
+    'the letter you need next — catch them!',
+    '',
+    'Move: ← → or mouse.  90 seconds.  Chain for bonus.',
+  ];
+  const PAUSED_LINES = ['The letters will wait for you.'];
+  const OVER_LINES = ['', '', '', '', ''];
+
+  /** Paint one frame: the field, then the HUD, the rack, or a panel for the screen. */
+  function draw(state, screen, best) {
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.fillStyle = PALETTE.backdrop;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+    drawField(state);
+    if (screen === SCREEN_TITLE) {
+      drawPanel('CHAINFALL', TITLE_LINES, best > 0 ? `Best ${best} — press Space or click to play` : 'Press Space or click to play');
+      return;
+    }
+    drawHud(state);
+    drawRack(state, state.built);
+    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
+    else if (screen === SCREEN_OVER) {
+      OVER_LINES[0] = finalLabel(state.score);
+      OVER_LINES[1] = bestLabel(best);
+      OVER_LINES[2] = `Words forged ${state.words} — longest chain x${state.longestChain}`;
+      OVER_LINES[3] = state.bestWord ? `Best word: ${state.bestWord} (+${state.bestWordScore})` : 'No word forged this round';
+      OVER_LINES[4] = state.score >= best && state.score > 0 ? 'A new best!' : '';
+      drawPanel('Time up!', OVER_LINES, 'Press Space or click to play again');
+    }
+  }
+
+  /** Window pixels to field coordinates (for click hit-testing and mouse steering). */
+  function toField(clientX, clientY) {
+    return { x: (clientX * (window.devicePixelRatio || 1) - view.x) / view.scale, y: (clientY * (window.devicePixelRatio || 1) - view.y) / view.scale };
+  }
+
+  resize();
+  window.addEventListener('resize', resize);
+  return { draw, toField };
+}
