@@ -40,6 +40,9 @@ export function createInput(target) {
       if (!event.repeat) typed.push({ type: 'enter' });
     } else if (event.code === 'Backspace') {
       if (!event.repeat) typed.push({ type: 'backspace' });
+    } else if (event.code === 'Delete') {
+      // Delete dumps the rack (a letter key cannot: every letter types a word).
+      if (!event.repeat) typed.push({ type: 'dump' });
     } else if (LETTERS.has(event.code)) {
       if (!event.repeat) typed.push({ type: 'letter', ch: event.code.slice(3) });
     } else return;

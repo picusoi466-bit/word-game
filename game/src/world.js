@@ -6,7 +6,7 @@
 
 import {
   CHAIN_BONUS, CHAIN_LETTER_CHANCE, FIELD, LETTER, LETTER_WEIGHTS, LEVEL,
-  MIN_WORD, POOL_SIZE, RACK_SIZE, ROUND_SECONDS, TRAY,
+  MIN_WORD, POOL_SIZE, POPUP_POOL, POPUP_TTL, RACK, RACK_SIZE, ROUND_SECONDS, STREAK, TRAY,
 } from './config.js';
 import { bestWordFrom, isWord, wordPoints } from './words.js';
 
@@ -39,11 +39,17 @@ export function createWorld(random) {
   for (let index = 0; index < POOL_SIZE; index += 1) {
     letters.push({ active: false, ch: 'E', gold: false, x: 0, y: 0, width: 0, height: 0, speed: 0 });
   }
+  // Floating score popups: a fixed pool, reused, so a forge allocates nothing.
+  const popups = [];
+  for (let index = 0; index < POPUP_POOL; index += 1) {
+    popups.push({ active: false, x: 0, y: 0, text: '', kind: 'good', t: 0, ttl: POPUP_TTL });
+  }
   const state = {
-    tray, letters,
+    tray, letters, popups,
     rack: [], built: [],
     chainLetter: null,
     score: 0, words: 0, chain: 0, longestChain: 0,
+    streak: 0, multiplier: 1, bestStreak: 0,
     bestWord: '', bestWordScore: 0,
     timeLeft: ROUND_SECONDS, elapsed: 0, level: 1,
     message: '', messageKind: 'info', messageT: 0,
@@ -53,6 +59,7 @@ export function createWorld(random) {
   function reset() {
     tray.x = (FIELD.width - tray.width) / 2;
     for (const letter of letters) letter.active = false;
+    for (const popup of popups) popup.active = false;
     state.rack.length = 0;
     state.built.length = 0;
     state.chainLetter = null;
@@ -60,6 +67,9 @@ export function createWorld(random) {
     state.words = 0;
     state.chain = 0;
     state.longestChain = 0;
+    state.streak = 0;
+    state.multiplier = 1;
+    state.bestStreak = 0;
     state.bestWord = '';
     state.bestWordScore = 0;
     state.timeLeft = ROUND_SECONDS;
@@ -101,6 +111,27 @@ export function createWorld(random) {
     state.messageT = 1.8;
   }
 
+  /** Light one popup slot with `text`; a spent slot is reused, oldest first. */
+  function showPopup(text, kind, x, y) {
+    let slot = null;
+    for (let index = 0; index < popups.length; index += 1) {
+      if (!popups[index].active) { slot = popups[index]; break; }
+    }
+    if (slot === null) slot = popups[0];
+    slot.active = true;
+    slot.text = text;
+    slot.kind = kind;
+    slot.x = x;
+    slot.y = y;
+    slot.t = POPUP_TTL;
+    slot.ttl = POPUP_TTL;
+  }
+
+  /** The score multiplier for a streak of `streak` clean forges in a row. */
+  function multiplierFor(streak) {
+    return Math.min(STREAK.max, 1 + Math.floor(streak / STREAK.perTier));
+  }
+
   /**
    * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless`
    * set (the title screen's backdrop) letters fall but nothing is caught and nothing
@@ -117,6 +148,12 @@ export function createWorld(random) {
     if (state.messageT > 0) {
       state.messageT = Math.max(0, state.messageT - dt);
       if (state.messageT === 0) state.message = '';
+    }
+    for (let index = 0; index < popups.length; index += 1) {
+      const popup = popups[index];
+      if (!popup.active) continue;
+      popup.t = Math.max(0, popup.t - dt);
+      if (popup.t === 0) popup.active = false;
     }
 
     state.spawnTimer -= dt;
@@ -168,6 +205,20 @@ export function createWorld(random) {
     else state.built.splice(at, 1);
   }
 
+  /**
+   * Dump the whole rack: the escape hatch when the rack holds no word under the
+   * chain rule. It costs the streak (back to x1) but frees the tray to catch the
+   * letters the chain needs, so a full rack can never soft-lock a round.
+   */
+  function dumpRack() {
+    if (state.rack.length === 0) return false;
+    state.rack.length = 0;
+    state.built.length = 0;
+    const lost = breakStreak();
+    say(lost ? 'Rack dumped — streak lost' : 'Rack dumped — fresh letters incoming', 'info');
+    return true;
+  }
+
   function unbuildLast() {
     state.built.pop();
   }
@@ -183,28 +234,37 @@ export function createWorld(random) {
   /**
    * Forge the word being built. It must be 3+ letters, in the dictionary, and start
    * with the chain letter when one is set. A forged word scores its letter values
-   * plus a chain bonus, sets the next chain letter to its last letter, and spends
-   * the rack tiles it used.
+   * plus a chain bonus, times the streak multiplier, sets the next chain letter to
+   * its last letter, and spends the rack tiles it used. A refused word breaks the
+   * streak back to x1: the multiplier is what a careful player protects.
    */
   function forge() {
     if (state.over) return 0;
     const word = builtWord();
     if (word.length < MIN_WORD) {
-      say('Too short — words need 3+ letters', 'bad');
+      const lostStreak = breakStreak();
+      say(`Too short — words need 3+ letters${lostStreak ? ' · streak lost' : ''}`, 'bad');
       state.built.length = 0;
       return EVENT_INVALID;
     }
     if (state.chainLetter && word[0] !== state.chainLetter) {
-      say(`Chain broken — the word must start with ${state.chainLetter}`, 'bad');
+      const lostStreak = breakStreak();
+      say(`Chain broken — the word must start with ${state.chainLetter}${lostStreak ? ' · streak lost' : ''}`, 'bad');
       state.built.length = 0;
       return EVENT_INVALID;
     }
     if (!isWord(word)) {
-      say(`"${word}" is not in the dictionary`, 'bad');
+      const lostStreak = breakStreak();
+      say(`"${word}" is not in the dictionary${lostStreak ? ' · streak lost' : ''}`, 'bad');
       state.built.length = 0;
       return EVENT_INVALID;
     }
-    const points = wordPoints(word) + state.chain * CHAIN_BONUS;
+    const before = state.multiplier;
+    state.streak += 1;
+    state.bestStreak = Math.max(state.bestStreak, state.streak);
+    state.multiplier = multiplierFor(state.streak);
+    const base = wordPoints(word) + state.chain * CHAIN_BONUS;
+    const points = base * state.multiplier;
     // The chain bonus rewards keeping the chain alive: the longer the chain going
     // in, the more the next link is worth, so a careful player outscores a lucky one.
     const used = [...state.built].sort((a, b) => b - a);
@@ -219,8 +279,21 @@ export function createWorld(random) {
       state.bestWordScore = points;
     }
     state.chainLetter = word[word.length - 1];
+    showPopup(`+${points}`, 'good', FIELD.width / 2, RACK.y - 140);
+    if (state.multiplier > before) showPopup(`STREAK x${state.multiplier}!`, 'streak', FIELD.width / 2, RACK.y - 184);
     say(`+${points}  ${word}  — next word starts with ${state.chainLetter}`, 'good');
     return EVENT_FORGE;
+  }
+
+  /**
+   * A refused word ends the streak; the chain itself survives the miss.
+   * Returns true when a streak worth protecting (2+ clean forges) was lost.
+   */
+  function breakStreak() {
+    const lost = state.streak >= 2;
+    state.streak = 0;
+    state.multiplier = 1;
+    return lost;
   }
 
   /**
@@ -246,5 +319,5 @@ export function createWorld(random) {
   }
 
   reset();
-  return { state, reset, step, buildFromRack, toggleRack, unbuildLast, clearBuilt, builtWord, forge, autoForge };
+  return { state, reset, step, buildFromRack, toggleRack, dumpRack, unbuildLast, clearBuilt, builtWord, forge, autoForge };
 }

@@ -3,7 +3,7 @@
 // autopilot (chase the lowest gold letter, or the lowest letter when the rack has
 // room; forge whenever the rack holds a word under the chain rule), so the frame is
 // what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, STEP } from './config.js';
+import { FIELD, RACK_SIZE, STEP } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -54,9 +54,43 @@ function playForward(world, seconds) {
     forgeTimer += STEP;
     if (forgeTimer >= FORGE_EVERY) {
       forgeTimer = 0;
-      world.autoForge();
+      tryForgeOrDump(world);
     }
     if (events & EVENT_OVER) return true;
+  }
+  return world.state.over;
+}
+
+/**
+ * Forge when the rack holds a word; when a full rack holds none, dump it — a
+ * full rack with no word under the chain rule would otherwise never change.
+ */
+function tryForgeOrDump(world) {
+  if (world.autoForge() === null && world.state.rack.length >= RACK_SIZE) world.dumpRack();
+}
+
+/**
+ * Play at least PLAY_SECONDS with the autopilot, then keep playing (up to 12 s
+ * more) until a forge has just happened — a popup is alive or the forge message
+ * is fresh — so the frame shows the game's feedback at its best. Falls back to
+ * whatever the game looks like when the extra time runs out.
+ */
+function playForShot(world) {
+  let forgeTimer = 0;
+  for (let t = 0; t < PLAY_SECONDS + 12; t += STEP) {
+    const events = world.step(STEP, autopilot(world.state), false);
+    forgeTimer += STEP;
+    if (forgeTimer >= FORGE_EVERY) {
+      forgeTimer = 0;
+      tryForgeOrDump(world);
+    }
+    if (events & EVENT_OVER) return true;
+    if (world.state.elapsed >= PLAY_SECONDS) {
+      // Fresh means a forge just happened: a points popup, or the forge message
+      // (it starts with '+'); any other message does not count.
+      const fresh = world.state.popups.some((popup) => popup.active) || world.state.message.startsWith('+');
+      if (fresh) return false;
+    }
   }
   return world.state.over;
 }
@@ -72,7 +106,7 @@ export function stageShot(name, world) {
     return { screen: SCREEN_TITLE, best: 0 };
   }
   if (name === 'play') {
-    playForward(world, PLAY_SECONDS);
+    playForShot(world);
     return { screen: SCREEN_PLAY, best: world.state.score };
   }
   playForward(world, END_SECONDS);

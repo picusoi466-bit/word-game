@@ -15,7 +15,7 @@ export const TRAY = { width: 168, height: 26, speed: 720 };
 
 /** Falling letters: size, speeds, spawn pacing per level. */
 export const LETTER = {
-  size: 46,
+  size: 50,
   speed: 150,
   speedPerLevel: 34,
   speedJitter: 70,
@@ -52,15 +52,33 @@ export const LETTER_WEIGHTS = {
 export const LENGTH_BONUS = 6;
 export const CHAIN_BONUS = 5;
 
+/**
+ * The streak: forging words one after another with no miss in between builds a
+ * score multiplier. Two clean forges in a row reach x2, four reach x3 (the cap);
+ * one refused word resets the streak to x1. The multiplier is the depth hook that
+ * rewards careful play over lucky catches.
+ */
+export const STREAK = { perTier: 2, max: 3 };
+
+/** Floating "+points" popups on a forge: how long one lives, in seconds. */
+export const POPUP_TTL = 1.4;
+/** How many popups can be alive at once; the pool is allocated once, at boot. */
+export const POPUP_POOL = 6;
+
 /** How many falling letters can exist at once; the pool is allocated once, at boot. */
 export const POOL_SIZE = 40;
 
 /** The rack strip at the bottom of the field, in field coordinates. */
 export const RACK = { x: 90, y: 668, slot: 62, gap: 10 };
 
+/** The dump button under the rack: empties it at the cost of the streak. */
+export const DUMP_BUTTON = { x: 90, y: 742, width: 150, height: 34 };
+
 export const PALETTE = {
   backdrop: '#101623',
   sky: '#182233',
+  skyTop: '#1b2942',
+  skyBottom: '#121a2b',
   skyline: '#1e2a3f',
   ground: '#232f45',
   tray: '#f2c94c',
@@ -72,6 +90,7 @@ export const PALETTE = {
   goldEdge: '#c9a227',
   goldText: '#4a3400',
   chain: '#f2c94c',
+  streak: '#6ec6ff',
   panel: '#1d2637',
   panelEdge: '#33415c',
   text: '#eef1f5',

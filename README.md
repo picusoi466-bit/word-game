@@ -22,11 +22,20 @@ a **gold tile** far more often than the rest, so the game becomes a hunt: catch
 the gold, keep the chain alive, and every link in the chain adds +5 points to
 the next forge. The first word is free — any letter goes.
 
+## The streak
+
+Forge clean words one after another with no miss in between and a **streak
+multiplier** builds: two clean forges pay x2, four pay x3. One refused word —
+too short, off-chain, or not in the dictionary — drops the streak back to x1.
+The streak is what a careful player protects.
+
 ## Controls
 
 - **Move the tray:** ← → arrow keys, or move the mouse
 - **Build a word:** type its letters on the keyboard, or click rack tiles
 - **Forge the word:** Enter (Backspace removes the last letter)
+- **Dump the rack:** Del, or click "Dump rack" — empties the rack when it holds
+  no word under the chain rule, at the cost of your streak
 - **Pause:** P or Esc — Space or click starts and restarts
 
 ## How to run

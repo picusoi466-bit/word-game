@@ -4,7 +4,7 @@
 //
 // ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that
 // scene instead of running the loop, paints it twice and sets window.__shotReady.
-import { BEST_KEY, RACK, RACK_SIZE, STEP } from './config.js';
+import { BEST_KEY, DUMP_BUTTON, RACK, RACK_SIZE, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_OVER } from './world.js';
 import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
@@ -104,6 +104,8 @@ function runGame() {
         if (!world.buildFromRack(event.ch)) announce(`No ${event.ch} in the rack.`);
       } else if (event.type === 'backspace') {
         world.unbuildLast();
+      } else if (event.type === 'dump') {
+        world.dumpRack();
       } else if (event.type === 'enter') {
         const before = world.state.score;
         world.forge();
@@ -116,6 +118,11 @@ function runGame() {
     for (const click of input.takeClicks()) {
       if (screen !== SCREEN_PLAY) continue;
       const field = renderer.toField(click.x, click.y);
+      if (field.x >= DUMP_BUTTON.x && field.x < DUMP_BUTTON.x + DUMP_BUTTON.width
+        && field.y >= DUMP_BUTTON.y && field.y < DUMP_BUTTON.y + DUMP_BUTTON.height) {
+        world.dumpRack();
+        continue;
+      }
       for (let slot = 0; slot < RACK_SIZE; slot += 1) {
         const x = RACK.x + slot * (RACK.slot + RACK.gap);
         if (field.x >= x && field.x < x + RACK.slot && field.y >= RACK.y && field.y < RACK.y + RACK.slot) {

@@ -4,7 +4,7 @@
 // and the panels. Text that holds a number is rebuilt only when the number changes,
 // so a frame allocates nothing.
 
-import { FIELD, FONT, LETTER, PALETTE, RACK, RACK_SIZE, TRAY } from './config.js';
+import { DUMP_BUTTON, FIELD, FONT, LETTER, PALETTE, RACK, RACK_SIZE, TRAY } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -28,10 +28,23 @@ function cachedLabel(prefix) {
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0 };
+  let skyGradient = null;
+  // A fixed starfield for the night sky: positions from a hash, so every frame
+  // paints the same stars without a random call.
+  const stars = [];
+  for (let index = 0; index < 46; index += 1) {
+    stars.push({
+      x: (index * 373 + 61) % FIELD.width,
+      y: (index * 197 + 29) % 560,
+      size: 1 + (index % 3) * 0.7,
+      alpha: 0.25 + (index % 4) * 0.16,
+    });
+  }
   const scoreLabel = cachedLabel('Score ');
   const levelLabel = cachedLabel('Level ');
   const wordsLabel = cachedLabel('Words ');
   const chainLabel = cachedLabel('Chain x');
+  const streakLabel = cachedLabel('Streak x');
   const finalLabel = cachedLabel('Score ');
   const bestLabel = cachedLabel('Best ');
 
@@ -44,6 +57,9 @@ export function createRenderer(canvas) {
     view.scale = Math.min(width / FIELD.width, height / FIELD.height);
     view.x = (width - FIELD.width * view.scale) / 2;
     view.y = (height - FIELD.height * view.scale) / 2;
+    skyGradient = context.createLinearGradient(0, 0, 0, FIELD.height);
+    skyGradient.addColorStop(0, PALETTE.skyTop);
+    skyGradient.addColorStop(1, PALETTE.skyBottom);
   }
 
   const fonts = new Map();
@@ -70,8 +86,13 @@ export function createRenderer(canvas) {
   }
 
   function drawField(state) {
-    context.fillStyle = PALETTE.sky;
+    context.fillStyle = skyGradient ?? PALETTE.sky;
     context.fillRect(0, 0, FIELD.width, FIELD.height);
+    for (let index = 0; index < stars.length; index += 1) {
+      const star = stars[index];
+      context.fillStyle = `rgba(238,241,245,${star.alpha})`;
+      context.fillRect(star.x, star.y, star.size, star.size);
+    }
     // A quiet skyline of blocks along the top, so the falling letters read against depth.
     context.fillStyle = PALETTE.skyline;
     for (let index = 0; index < 9; index += 1) {
@@ -85,6 +106,12 @@ export function createRenderer(canvas) {
     for (let index = 0; index < state.letters.length; index += 1) {
       const letter = state.letters[index];
       if (!letter.active) continue;
+      if (letter.gold) {
+        // Gold tiles glow, so the letter the chain needs is spotted at a glance.
+        context.fillStyle = 'rgba(242,201,76,0.28)';
+        rr(letter.x - 5, letter.y - 5, letter.width + 10, letter.height + 10, 13);
+        context.fill();
+      }
       context.fillStyle = 'rgba(0,0,0,0.35)';
       rr(letter.x + 3, letter.y + 4, letter.width, letter.height, 10);
       context.fill();
@@ -114,12 +141,33 @@ export function createRenderer(canvas) {
   }
 
   function drawHud(state) {
+    // A dim band behind the HUD, so falling letters never clutter the numbers.
+    context.fillStyle = 'rgba(16,22,35,0.55)';
+    context.fillRect(0, 0, FIELD.width, 140);
     context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 16, 28, PALETTE.text, 'left', '700 ', 'top');
+    text(scoreLabel(state.score), 24, 16, 30, PALETTE.text, 'left', '700 ', 'top');
     text(formatTime(state.timeLeft), FIELD.width / 2, 12, 34, state.timeLeft <= 10 ? PALETTE.bad : PALETTE.text, 'center', '700 ', 'top');
     text(levelLabel(state.level), FIELD.width - 24, 16, 24, PALETTE.muted, 'right', undefined, 'top');
     text(wordsLabel(state.words), FIELD.width - 24, 48, 24, PALETTE.muted, 'right', undefined, 'top');
     text(chainLabel(state.chain), FIELD.width - 24, 80, 24, state.chain > 0 ? PALETTE.chain : PALETTE.muted, 'right', undefined, 'top');
+    if (state.multiplier > 1) {
+      text(streakLabel(state.multiplier), FIELD.width - 24, 112, 24, PALETTE.streak, 'right', '700 ', 'top');
+    }
+  }
+
+  /** Floating "+points" popups: they rise as they fade out. */
+  function drawPopups(state) {
+    for (let index = 0; index < state.popups.length; index += 1) {
+      const popup = state.popups[index];
+      if (!popup.active) continue;
+      const life = popup.t / popup.ttl;
+      const rise = (1 - life) * 44;
+      context.save();
+      context.globalAlpha = Math.min(1, life * 2);
+      const color = popup.kind === 'streak' ? PALETTE.streak : PALETTE.good;
+      text(popup.text, popup.x, popup.y - rise, popup.kind === 'streak' ? 30 : 36, color, 'center', '700 ');
+      context.restore();
+    }
   }
 
   function drawRack(state, built) {
@@ -164,10 +212,19 @@ export function createRenderer(canvas) {
       context.fill();
       text(state.chainLetter, badgeX + 28, badgeY + 52 + 28, 34, PALETTE.goldText, 'center', '700 ', 'middle');
       text(`chain x${state.chain}`, badgeX + 70, badgeY + 72, 20, PALETTE.chain, 'left', '700 ');
+      if (state.multiplier > 1) {
+        text(`STREAK x${state.multiplier}`, badgeX + 70, badgeY + 100, 20, PALETTE.streak, 'left', '700 ');
+      }
     } else {
       text('ANY LETTER', badgeX, badgeY + 56, 26, PALETTE.good, 'left', '700 ');
       text('first word is free', badgeX, badgeY + 88, 18, PALETTE.muted, 'left');
     }
+
+    // The dump button under the rack: empties it at the cost of the streak.
+    context.fillStyle = state.rack.length === 0 ? 'rgba(51,65,92,0.5)' : PALETTE.panelEdge;
+    rr(DUMP_BUTTON.x, DUMP_BUTTON.y, DUMP_BUTTON.width, DUMP_BUTTON.height, 8);
+    context.fill();
+    text('Dump rack · Del', DUMP_BUTTON.x + DUMP_BUTTON.width / 2, DUMP_BUTTON.y + DUMP_BUTTON.height / 2, 17, state.rack.length === 0 ? PALETTE.muted : PALETTE.text, 'center', '700 ', 'middle');
 
     // The latest news from the game: a forged word, or why one was refused.
     if (state.message) {
@@ -192,7 +249,7 @@ export function createRenderer(canvas) {
     text(title, FIELD.width / 2, y + 78, 52, PALETTE.text, 'center', '700 ');
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const isTwist = line.startsWith('THE TWIST') || line.startsWith('letter of the word') || line.startsWith('the letter you need');
+      const isTwist = line.startsWith('THE TWIST') || line.startsWith('letter of the word') || line.startsWith('the letter you need') || line.startsWith('Example:') || line.startsWith('Streak:');
       text(line, FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, isTwist ? PALETTE.chain : PALETTE.muted, 'center');
     }
     text(prompt, FIELD.width / 2, y + height - 38, 24, PALETTE.chain, 'center');
@@ -205,11 +262,13 @@ export function createRenderer(canvas) {
     'THE TWIST: every word must start with the last',
     'letter of the word before it. Gold tiles are',
     'the letter you need next — catch them!',
+    'Example: STONE → EAGLE → EEL',
     '',
-    'Move: ← → or mouse.  90 seconds.  Chain for bonus.',
+    'Streak: clean forges in a row pay x2, then x3.',
+    'Move: ← → or mouse.  Dump the rack: Del.  90 seconds.',
   ];
   const PAUSED_LINES = ['The letters will wait for you.'];
-  const OVER_LINES = ['', '', '', '', ''];
+  const OVER_LINES = ['', '', '', '', '', ''];
 
   /** Paint one frame: the field, then the HUD, the rack, or a panel for the screen. */
   function draw(state, screen, best) {
@@ -224,13 +283,15 @@ export function createRenderer(canvas) {
     }
     drawHud(state);
     drawRack(state, state.built);
+    drawPopups(state);
     if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
     else if (screen === SCREEN_OVER) {
       OVER_LINES[0] = finalLabel(state.score);
       OVER_LINES[1] = bestLabel(best);
       OVER_LINES[2] = `Words forged ${state.words} — longest chain x${state.longestChain}`;
       OVER_LINES[3] = state.bestWord ? `Best word: ${state.bestWord} (+${state.bestWordScore})` : 'No word forged this round';
-      OVER_LINES[4] = state.score >= best && state.score > 0 ? 'A new best!' : '';
+      OVER_LINES[4] = `Best streak x${state.bestStreak}`;
+      OVER_LINES[5] = state.score >= best && state.score > 0 ? 'A new best!' : '';
       drawPanel('Time up!', OVER_LINES, 'Press Space or click to play again');
     }
   }
