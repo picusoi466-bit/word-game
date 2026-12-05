@@ -60,6 +60,23 @@ export const CHAIN_BONUS = 5;
  */
 export const STREAK = { perTier: 2, max: 3 };
 
+/**
+ * FRENZY: every 5 links of the chain open a 10-second window in which every
+ * forge pays double and the chain letter rains down gold far more often. Forging
+ * inside a frenzy stretches it by 2 seconds (up to the 10-second cap), so a
+ * player who keeps the chain alive can ride one frenzy into the next milestone.
+ * It is the round's big moment — a long chain is worth protecting because the
+ * fifth link pays for the next ten seconds.
+ */
+export const FRENZY = { every: 5, seconds: 10, goldChance: 0.55, multiplier: 2, stretch: 2 };
+
+/**
+ * FINAL RUSH: the last 15 seconds of the round. Letters spawn faster and fall
+ * quicker, so a round ends on a scramble instead of a fizzle — and a player
+ * behind can still catch up.
+ */
+export const RUSH = { seconds: 15, speed: 1.25, interval: 0.6 };
+
 /** Floating "+points" popups on a forge: how long one lives, in seconds. */
 export const POPUP_TTL = 1.4;
 /** How many popups can be alive at once; the pool is allocated once, at boot. */
@@ -67,6 +84,10 @@ export const POPUP_POOL = 6;
 
 /** How many falling letters can exist at once; the pool is allocated once, at boot. */
 export const POOL_SIZE = 40;
+
+/** Catch sparks: how many can fly at once, and how long one lives, in seconds. */
+export const SPARK_POOL = 24;
+export const SPARK_TTL = 0.45;
 
 /** The rack strip at the bottom of the field, in field coordinates. */
 export const RACK = { x: 90, y: 668, slot: 62, gap: 10 };
@@ -83,6 +104,7 @@ export const PALETTE = {
   ground: '#232f45',
   tray: '#f2c94c',
   trayEdge: '#c9a227',
+  trayFlash: '#ffe27a',
   tile: '#f4efe4',
   tileEdge: '#c9bfa5',
   tileText: '#232a38',
@@ -91,6 +113,8 @@ export const PALETTE = {
   goldText: '#4a3400',
   chain: '#f2c94c',
   streak: '#6ec6ff',
+  frenzy: '#ff9d5c',
+  rush: '#ff7a6e',
   panel: '#1d2637',
   panelEdge: '#33415c',
   text: '#eef1f5',

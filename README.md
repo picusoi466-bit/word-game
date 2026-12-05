@@ -29,6 +29,23 @@ multiplier** builds: two clean forges pay x2, four pay x3. One refused word —
 too short, off-chain, or not in the dictionary — drops the streak back to x1.
 The streak is what a careful player protects.
 
+## Frenzy
+
+Every **5th link** in the chain opens a **Frenzy**: 10 seconds where every
+forge pays double and the gold chain letter rains down far more often. Forging
+inside a frenzy stretches it by 2 seconds, so a hot chain can ride one window
+into the next milestone. A long chain is worth protecting because the fifth
+link pays for the next ten seconds.
+
+## Final rush
+
+The last 15 seconds are the **Final Rush**: letters spawn faster and fall
+quicker, the frame pulses red, and a player behind can still catch up. A round
+ends on a scramble, not a fizzle.
+
+The HUD keeps the story visible: the last three forged words trail under the
+score, and every catch bursts into sparks as the tray flashes.
+
 ## Controls
 
 - **Move the tray:** ← → arrow keys, or move the mouse

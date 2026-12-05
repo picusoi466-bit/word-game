@@ -5,8 +5,9 @@
 // returns, except the short strings a forge writes.
 
 import {
-  CHAIN_BONUS, CHAIN_LETTER_CHANCE, FIELD, LETTER, LETTER_WEIGHTS, LEVEL,
-  MIN_WORD, POOL_SIZE, POPUP_POOL, POPUP_TTL, RACK, RACK_SIZE, ROUND_SECONDS, STREAK, TRAY,
+  CHAIN_BONUS, CHAIN_LETTER_CHANCE, FIELD, FRENZY, LETTER, LETTER_WEIGHTS, LEVEL,
+  MIN_WORD, POOL_SIZE, POPUP_POOL, POPUP_TTL, RACK, RACK_SIZE, ROUND_SECONDS, RUSH,
+  SPARK_POOL, SPARK_TTL, STREAK, TRAY,
 } from './config.js';
 import { bestWordFrom, isWord, wordPoints } from './words.js';
 
@@ -20,8 +21,8 @@ function overlaps(a, b) {
 }
 
 /** One weighted draw from the letter frequencies, or the chain letter (gold) instead. */
-function pickLetter(random, chainLetter) {
-  if (chainLetter && random() < CHAIN_LETTER_CHANCE) return { ch: chainLetter, gold: true };
+function pickLetter(random, chainLetter, goldChance) {
+  if (chainLetter && random() < goldChance) return { ch: chainLetter, gold: true };
   const entries = Object.entries(LETTER_WEIGHTS);
   let total = 0;
   for (let index = 0; index < entries.length; index += 1) total += entries[index][1];
@@ -44,13 +45,20 @@ export function createWorld(random) {
   for (let index = 0; index < POPUP_POOL; index += 1) {
     popups.push({ active: false, x: 0, y: 0, text: '', kind: 'good', t: 0, ttl: POPUP_TTL });
   }
+  // Catch sparks: a fixed pool of short-lived flecks that burst when a letter
+  // lands in the tray, so every catch reads as a small reward.
+  const sparks = [];
+  for (let index = 0; index < SPARK_POOL; index += 1) {
+    sparks.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, gold: false, t: 0, ttl: SPARK_TTL });
+  }
   const state = {
-    tray, letters, popups,
+    tray, letters, popups, sparks,
     rack: [], built: [],
-    chainLetter: null,
+    chainLetter: null, trail: [],
     score: 0, words: 0, chain: 0, longestChain: 0,
     streak: 0, multiplier: 1, bestStreak: 0,
     bestWord: '', bestWordScore: 0,
+    frenzy: 0, frenzies: 0, rush: false, catchFlash: 0,
     timeLeft: ROUND_SECONDS, elapsed: 0, level: 1,
     message: '', messageKind: 'info', messageT: 0,
     over: false, spawnTimer: 0,
@@ -60,9 +68,11 @@ export function createWorld(random) {
     tray.x = (FIELD.width - tray.width) / 2;
     for (const letter of letters) letter.active = false;
     for (const popup of popups) popup.active = false;
+    for (const spark of sparks) spark.active = false;
     state.rack.length = 0;
     state.built.length = 0;
     state.chainLetter = null;
+    state.trail.length = 0;
     state.score = 0;
     state.words = 0;
     state.chain = 0;
@@ -72,6 +82,10 @@ export function createWorld(random) {
     state.bestStreak = 0;
     state.bestWord = '';
     state.bestWordScore = 0;
+    state.frenzy = 0;
+    state.frenzies = 0;
+    state.rush = false;
+    state.catchFlash = 0;
     state.timeLeft = ROUND_SECONDS;
     state.elapsed = 0;
     state.level = 1;
@@ -88,13 +102,15 @@ export function createWorld(random) {
   }
 
   function spawnInterval() {
-    return Math.max(LETTER.minInterval, LETTER.interval * LETTER.intervalScale ** (state.level - 1));
+    const base = Math.max(LETTER.minInterval, LETTER.interval * LETTER.intervalScale ** (state.level - 1));
+    return state.rush ? base * RUSH.interval : base;
   }
 
   function spawnLetter() {
     const letter = freeLetter();
     if (letter === null) return;
-    const picked = pickLetter(random, state.chainLetter);
+    const goldChance = state.frenzy > 0 ? FRENZY.goldChance : CHAIN_LETTER_CHANCE;
+    const picked = pickLetter(random, state.chainLetter, goldChance);
     letter.active = true;
     letter.ch = picked.ch;
     letter.gold = picked.gold;
@@ -102,7 +118,8 @@ export function createWorld(random) {
     letter.height = LETTER.size;
     letter.x = random() * (FIELD.width - letter.width);
     letter.y = -letter.height;
-    letter.speed = LETTER.speed + LETTER.speedPerLevel * (state.level - 1) + random() * LETTER.speedJitter;
+    const speed = LETTER.speed + LETTER.speedPerLevel * (state.level - 1) + random() * LETTER.speedJitter;
+    letter.speed = state.rush ? speed * RUSH.speed : speed;
   }
 
   function say(text, kind) {
@@ -127,6 +144,26 @@ export function createWorld(random) {
     slot.ttl = POPUP_TTL;
   }
 
+  /** Burst up to 5 sparks from (x, y); gold catches burst gold. */
+  function burstSparks(x, y, gold) {
+    let lit = 0;
+    for (let index = 0; index < sparks.length && lit < 5; index += 1) {
+      const spark = sparks[index];
+      if (spark.active) continue;
+      spark.active = true;
+      spark.x = x;
+      spark.y = y;
+      const angle = random() * Math.PI * 2;
+      const speed = 90 + random() * 160;
+      spark.vx = Math.cos(angle) * speed;
+      spark.vy = Math.sin(angle) * speed - 60;
+      spark.gold = gold;
+      spark.t = SPARK_TTL;
+      spark.ttl = SPARK_TTL;
+      lit += 1;
+    }
+  }
+
   /** The score multiplier for a streak of `streak` clean forges in a row. */
   function multiplierFor(streak) {
     return Math.min(STREAK.max, 1 + Math.floor(streak / STREAK.perTier));
@@ -143,6 +180,9 @@ export function createWorld(random) {
     state.elapsed += dt;
     state.timeLeft = Math.max(0, ROUND_SECONDS - state.elapsed);
     state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
+    state.rush = state.timeLeft <= RUSH.seconds && state.timeLeft > 0;
+    if (state.frenzy > 0) state.frenzy = Math.max(0, state.frenzy - dt);
+    if (state.catchFlash > 0) state.catchFlash = Math.max(0, state.catchFlash - dt);
 
     tray.x = Math.min(FIELD.width - tray.width, Math.max(0, tray.x + direction * TRAY.speed * dt));
     if (state.messageT > 0) {
@@ -154,6 +194,15 @@ export function createWorld(random) {
       if (!popup.active) continue;
       popup.t = Math.max(0, popup.t - dt);
       if (popup.t === 0) popup.active = false;
+    }
+    for (let index = 0; index < sparks.length; index += 1) {
+      const spark = sparks[index];
+      if (!spark.active) continue;
+      spark.t = Math.max(0, spark.t - dt);
+      if (spark.t === 0) { spark.active = false; continue; }
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vy += 320 * dt;
     }
 
     state.spawnTimer -= dt;
@@ -172,6 +221,8 @@ export function createWorld(random) {
       }
       if (harmless || !overlaps(letter, tray)) continue;
       letter.active = false;
+      burstSparks(letter.x + letter.width / 2, letter.y + letter.height / 2, letter.gold);
+      state.catchFlash = 0.12;
       if (state.rack.length >= RACK_SIZE) {
         say('Rack full — forge a word!', 'bad');
         continue;
@@ -234,9 +285,10 @@ export function createWorld(random) {
   /**
    * Forge the word being built. It must be 3+ letters, in the dictionary, and start
    * with the chain letter when one is set. A forged word scores its letter values
-   * plus a chain bonus, times the streak multiplier, sets the next chain letter to
-   * its last letter, and spends the rack tiles it used. A refused word breaks the
-   * streak back to x1: the multiplier is what a careful player protects.
+   * plus a chain bonus, times the streak multiplier (and doubled in a frenzy),
+   * sets the next chain letter to its last letter, and spends the rack tiles it
+   * used. Every fifth link opens a frenzy. A refused word breaks the streak back
+   * to x1: the multiplier is what a careful player protects.
    */
   function forge() {
     if (state.over) return 0;
@@ -264,7 +316,11 @@ export function createWorld(random) {
     state.bestStreak = Math.max(state.bestStreak, state.streak);
     state.multiplier = multiplierFor(state.streak);
     const base = wordPoints(word) + state.chain * CHAIN_BONUS;
-    const points = base * state.multiplier;
+    const frenzyPay = state.frenzy > 0 ? FRENZY.multiplier : 1;
+    const points = base * state.multiplier * frenzyPay;
+    // Forging inside a frenzy stretches it, so a hot chain can ride one window
+    // into the next milestone instead of watching it run out.
+    if (state.frenzy > 0) state.frenzy = Math.min(FRENZY.seconds, state.frenzy + FRENZY.stretch);
     // The chain bonus rewards keeping the chain alive: the longer the chain going
     // in, the more the next link is worth, so a careful player outscores a lucky one.
     const used = [...state.built].sort((a, b) => b - a);
@@ -274,6 +330,8 @@ export function createWorld(random) {
     state.words += 1;
     state.chain += 1;
     state.longestChain = Math.max(state.longestChain, state.chain);
+    state.trail.push(word);
+    if (state.trail.length > 3) state.trail.shift();
     if (points > state.bestWordScore) {
       state.bestWord = word;
       state.bestWordScore = points;
@@ -281,7 +339,14 @@ export function createWorld(random) {
     state.chainLetter = word[word.length - 1];
     showPopup(`+${points}`, 'good', FIELD.width / 2, RACK.y - 140);
     if (state.multiplier > before) showPopup(`STREAK x${state.multiplier}!`, 'streak', FIELD.width / 2, RACK.y - 184);
-    say(`+${points}  ${word}  — next word starts with ${state.chainLetter}`, 'good');
+    if (state.chain % FRENZY.every === 0) {
+      state.frenzy = FRENZY.seconds;
+      state.frenzies += 1;
+      showPopup('FRENZY x2!', 'frenzy', FIELD.width / 2, RACK.y - 228);
+      say(`FRENZY! Every forge pays double for ${FRENZY.seconds} seconds`, 'good');
+    } else {
+      say(`+${points}  ${word}  — next word starts with ${state.chainLetter}`, 'good');
+    }
     return EVENT_FORGE;
   }
 

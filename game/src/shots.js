@@ -3,7 +3,7 @@
 // autopilot (chase the lowest gold letter, or the lowest letter when the rack has
 // room; forge whenever the rack holds a word under the chain rule), so the frame is
 // what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, RACK_SIZE, STEP } from './config.js';
+import { FIELD, FRENZY, RACK_SIZE, STEP } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -70,14 +70,16 @@ function tryForgeOrDump(world) {
 }
 
 /**
- * Play at least PLAY_SECONDS with the autopilot, then keep playing (up to 12 s
- * more) until a forge has just happened — a popup is alive or the forge message
- * is fresh — so the frame shows the game's feedback at its best. Falls back to
- * whatever the game looks like when the extra time runs out.
+ * Play at least PLAY_SECONDS with the autopilot, then keep playing until a forge
+ * has just happened — a popup is alive or the forge message is fresh — so the
+ * frame shows the game's feedback at its best. When the chain is one link from
+ * a frenzy, keep playing toward it instead (up to 40 s more): a frenzy frame,
+ * with its banner and doubled points, is the best one the game can show.
+ * Falls back to whatever the game looks like when the extra time runs out.
  */
 function playForShot(world) {
   let forgeTimer = 0;
-  for (let t = 0; t < PLAY_SECONDS + 12; t += STEP) {
+  for (let t = 0; t < PLAY_SECONDS + 52; t += STEP) {
     const events = world.step(STEP, autopilot(world.state), false);
     forgeTimer += STEP;
     if (forgeTimer >= FORGE_EVERY) {
@@ -86,10 +88,14 @@ function playForShot(world) {
     }
     if (events & EVENT_OVER) return true;
     if (world.state.elapsed >= PLAY_SECONDS) {
-      // Fresh means a forge just happened: a points popup, or the forge message
-      // (it starts with '+'); any other message does not count.
-      const fresh = world.state.popups.some((popup) => popup.active) || world.state.message.startsWith('+');
-      if (fresh) return false;
+      if (world.state.frenzy > 0) return false;
+      const chasing = world.state.chain >= FRENZY.every - 1 && world.state.frenzies === 0;
+      if (!chasing || world.state.elapsed >= PLAY_SECONDS + 40) {
+        // Fresh means a forge just happened: a points popup, or the forge message
+        // (it starts with '+'); any other message does not count.
+        const fresh = world.state.popups.some((popup) => popup.active) || world.state.message.startsWith('+');
+        if (fresh) return false;
+      }
     }
   }
   return world.state.over;

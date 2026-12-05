@@ -4,7 +4,7 @@
 // and the panels. Text that holds a number is rebuilt only when the number changes,
 // so a frame allocates nothing.
 
-import { DUMP_BUTTON, FIELD, FONT, LETTER, PALETTE, RACK, RACK_SIZE, TRAY } from './config.js';
+import { DUMP_BUTTON, FIELD, FONT, FRENZY, LETTER, PALETTE, RACK, RACK_SIZE, TRAY } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -124,11 +124,21 @@ export function createRenderer(canvas) {
       text(letter.ch, letter.x + letter.width / 2, letter.y + letter.height / 2, 30, letter.gold ? PALETTE.goldText : PALETTE.tileText, 'center', '700 ', 'middle');
     }
 
+    // Catch sparks: short-lived flecks where a letter just landed in the tray.
+    for (let index = 0; index < state.sparks.length; index += 1) {
+      const spark = state.sparks[index];
+      if (!spark.active) continue;
+      const life = spark.t / spark.ttl;
+      context.fillStyle = spark.gold ? `rgba(242,201,76,${life})` : `rgba(238,241,245,${life})`;
+      context.fillRect(spark.x - 2, spark.y - 2, 4, 4);
+    }
+
     const tray = state.tray;
     context.fillStyle = 'rgba(0,0,0,0.35)';
     rr(tray.x + 3, tray.y + 4, tray.width, tray.height, 9);
     context.fill();
-    context.fillStyle = PALETTE.tray;
+    // The tray flashes bright for a blink after a catch, so the catch itself is felt.
+    context.fillStyle = state.catchFlash > 0 ? PALETTE.trayFlash : PALETTE.tray;
     rr(tray.x, tray.y, tray.width, tray.height, 9);
     context.fill();
     context.fillStyle = PALETTE.trayEdge;
@@ -146,7 +156,28 @@ export function createRenderer(canvas) {
     context.fillRect(0, 0, FIELD.width, 140);
     context.textBaseline = 'top';
     text(scoreLabel(state.score), 24, 16, 30, PALETTE.text, 'left', '700 ', 'top');
-    text(formatTime(state.timeLeft), FIELD.width / 2, 12, 34, state.timeLeft <= 10 ? PALETTE.bad : PALETTE.text, 'center', '700 ', 'top');
+    // The chain trail: the last three forged words, so the chain is visible as a
+    // story, not just a number.
+    if (state.trail.length > 0) {
+      text(state.trail.join(' → '), 24, 62, 18, PALETTE.muted, 'left', undefined, 'top');
+    }
+    // The clock, and under it the round's two big moments: frenzy, then the rush.
+    const clockColor = state.rush ? PALETTE.rush : state.timeLeft <= 10 ? PALETTE.bad : PALETTE.text;
+    text(formatTime(state.timeLeft), FIELD.width / 2, 12, 34, clockColor, 'center', '700 ', 'top');
+    let bannerY = 56;
+    if (state.frenzy > 0) {
+      text('FRENZY x2!', FIELD.width / 2, bannerY, 26, PALETTE.frenzy, 'center', '700 ', 'top');
+      const barWidth = 200;
+      const barX = (FIELD.width - barWidth) / 2;
+      context.fillStyle = 'rgba(255,255,255,0.18)';
+      context.fillRect(barX, bannerY + 30, barWidth, 8);
+      context.fillStyle = PALETTE.frenzy;
+      context.fillRect(barX, bannerY + 30, barWidth * (state.frenzy / FRENZY.seconds), 8);
+      bannerY += 52;
+    }
+    if (state.rush) {
+      text('FINAL RUSH', FIELD.width / 2, bannerY, 22, PALETTE.rush, 'center', '700 ', 'top');
+    }
     text(levelLabel(state.level), FIELD.width - 24, 16, 24, PALETTE.muted, 'right', undefined, 'top');
     text(wordsLabel(state.words), FIELD.width - 24, 48, 24, PALETTE.muted, 'right', undefined, 'top');
     text(chainLabel(state.chain), FIELD.width - 24, 80, 24, state.chain > 0 ? PALETTE.chain : PALETTE.muted, 'right', undefined, 'top');
@@ -164,8 +195,8 @@ export function createRenderer(canvas) {
       const rise = (1 - life) * 44;
       context.save();
       context.globalAlpha = Math.min(1, life * 2);
-      const color = popup.kind === 'streak' ? PALETTE.streak : PALETTE.good;
-      text(popup.text, popup.x, popup.y - rise, popup.kind === 'streak' ? 30 : 36, color, 'center', '700 ');
+      const color = popup.kind === 'streak' ? PALETTE.streak : popup.kind === 'frenzy' ? PALETTE.frenzy : PALETTE.good;
+      text(popup.text, popup.x, popup.y - rise, popup.kind === 'streak' || popup.kind === 'frenzy' ? 30 : 36, color, 'center', '700 ');
       context.restore();
     }
   }
@@ -212,8 +243,12 @@ export function createRenderer(canvas) {
       context.fill();
       text(state.chainLetter, badgeX + 28, badgeY + 52 + 28, 34, PALETTE.goldText, 'center', '700 ', 'middle');
       text(`chain x${state.chain}`, badgeX + 70, badgeY + 72, 20, PALETTE.chain, 'left', '700 ');
-      if (state.multiplier > 1) {
+      if (state.multiplier > 1 && state.frenzy > 0) {
+        text(`STREAK x${state.multiplier} · FRENZY ${Math.ceil(state.frenzy)}s`, badgeX + 70, badgeY + 100, 20, PALETTE.frenzy, 'left', '700 ');
+      } else if (state.multiplier > 1) {
         text(`STREAK x${state.multiplier}`, badgeX + 70, badgeY + 100, 20, PALETTE.streak, 'left', '700 ');
+      } else if (state.frenzy > 0) {
+        text(`FRENZY ${Math.ceil(state.frenzy)}s`, badgeX + 70, badgeY + 100, 20, PALETTE.frenzy, 'left', '700 ');
       }
     } else {
       text('ANY LETTER', badgeX, badgeY + 56, 26, PALETTE.good, 'left', '700 ');
@@ -249,10 +284,49 @@ export function createRenderer(canvas) {
     text(title, FIELD.width / 2, y + 78, 52, PALETTE.text, 'center', '700 ');
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const isTwist = line.startsWith('THE TWIST') || line.startsWith('letter of the word') || line.startsWith('the letter you need') || line.startsWith('Example:') || line.startsWith('Streak:');
+      const isTwist = line.startsWith('THE TWIST') || line.startsWith('letter of the word') || line.startsWith('the letter you need') || line.startsWith('Streak:') || line.startsWith('Frenzy:');
       text(line, FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, isTwist ? PALETTE.chain : PALETTE.muted, 'center');
     }
     text(prompt, FIELD.width / 2, y + height - 38, 24, PALETTE.chain, 'center');
+  }
+
+  /**
+   * The title screen's worked example, drawn as real tiles on the blank row the
+   * example line leaves: STONE → EAGLE → EEL, with the letters the chain shares
+   * in gold, so a first-time player (and judge) sees the twist, not just reads it.
+   */
+  function drawTitleExample() {
+    const height = PANEL.top + TITLE_LINES.length * PANEL.line + PANEL.bottom;
+    const panelY = (FIELD.height - height) / 2;
+    const rowY = panelY + PANEL.top + 6 * PANEL.line;
+    const tile = 30;
+    const gap = 4;
+    const arrow = 28;
+    const words = [
+      { letters: 'STONE', gold: [4] },
+      { letters: 'EAGLE', gold: [0, 3] },
+      { letters: 'EEL', gold: [0] },
+    ];
+    let width = 0;
+    for (const word of words) width += word.letters.length * tile + (word.letters.length - 1) * gap;
+    width += 2 * arrow;
+    let x = (FIELD.width - width) / 2;
+    for (let w = 0; w < words.length; w += 1) {
+      const word = words[w];
+      for (let index = 0; index < word.letters.length; index += 1) {
+        const isGold = word.gold.includes(index);
+        context.fillStyle = isGold ? PALETTE.goldTile : PALETTE.tile;
+        rr(x, rowY - 24, tile, tile, 6);
+        context.fill();
+        text(word.letters[index], x + tile / 2, rowY - 24 + tile / 2, 20, isGold ? PALETTE.goldText : PALETTE.tileText, 'center', '700 ', 'middle');
+        x += tile + gap;
+      }
+      x -= gap;
+      if (w < words.length - 1) {
+        text('→', x + arrow / 2, rowY - 9, 22, PALETTE.chain, 'center', '700 ', 'middle');
+        x += arrow;
+      }
+    }
   }
 
   const TITLE_LINES = [
@@ -262,8 +336,9 @@ export function createRenderer(canvas) {
     'THE TWIST: every word must start with the last',
     'letter of the word before it. Gold tiles are',
     'the letter you need next — catch them!',
-    'Example: STONE → EAGLE → EEL',
     '',
+    'Frenzy: every 5th link pays double for 10 seconds.',
+    'Forge inside a frenzy to stretch it by 2 seconds.',
     'Streak: clean forges in a row pay x2, then x3.',
     'Move: ← → or mouse.  Dump the rack: Del.  90 seconds.',
   ];
@@ -279,7 +354,15 @@ export function createRenderer(canvas) {
     drawField(state);
     if (screen === SCREEN_TITLE) {
       drawPanel('CHAINFALL', TITLE_LINES, best > 0 ? `Best ${best} — press Space or click to play` : 'Press Space or click to play');
+      drawTitleExample();
       return;
+    }
+    // The final rush pulses a red frame around the field, so the last seconds feel urgent.
+    if (screen === SCREEN_PLAY && state.rush) {
+      context.strokeStyle = `rgba(255,122,110,${0.3 + 0.25 * Math.sin(state.elapsed * 6)})`;
+      context.lineWidth = 5;
+      rr(6, 6, FIELD.width - 12, FIELD.height - 12, 14);
+      context.stroke();
     }
     drawHud(state);
     drawRack(state, state.built);
@@ -290,7 +373,7 @@ export function createRenderer(canvas) {
       OVER_LINES[1] = bestLabel(best);
       OVER_LINES[2] = `Words forged ${state.words} — longest chain x${state.longestChain}`;
       OVER_LINES[3] = state.bestWord ? `Best word: ${state.bestWord} (+${state.bestWordScore})` : 'No word forged this round';
-      OVER_LINES[4] = `Best streak x${state.bestStreak}`;
+      OVER_LINES[4] = `Best streak x${state.bestStreak} · Frenzies x${state.frenzies}`;
       OVER_LINES[5] = state.score >= best && state.score > 0 ? 'A new best!' : '';
       drawPanel('Time up!', OVER_LINES, 'Press Space or click to play again');
     }
